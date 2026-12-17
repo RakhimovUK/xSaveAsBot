@@ -9,11 +9,14 @@ Short links (vm.tiktok.com, pin.it, t.co, ...) have key=None until resolved.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 TRAILING = ".,;:!?)]}»”'\""
@@ -215,26 +218,96 @@ UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/124.0 Safari/537.36"
 )
+# Link-preview crawlers get a redirect or og:url instead of the login wall that
+# Instagram shows logged-out browsers on datacenter IPs.
+PREVIEW_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+MAX_HOPS = 8
+MAX_BODY = 512 * 1024
+
+# canonical post links inside an HTML page (og:url, canonical, JSON, meta refresh)
+_PAGE_LINK_RES = (
+    re.compile(
+        r"https?:(?://|\\/\\/)(?:www\.)?instagram\.com(?:/|\\/)(?:[\w.]+(?:/|\\/))?"
+        r"(?:p|reel|reels|tv)(?:/|\\/)[\w-]+"
+    ),
+    re.compile(r"https?://(?:www\.)?tiktok\.com/@[\w.-]+/(?:video|photo)/\d+"),
+    re.compile(r"https?://(?:www\.)?pinterest\.[a-z.]+/pin/\d+"),
+    re.compile(r"https?://(?:x|twitter)\.com/\w+/status/\d+"),
+)
 
 
-async def resolve_short(url: str) -> str:
-    """Follow redirects of a short link and return the final URL."""
-    async with httpx.AsyncClient(
-        follow_redirects=True, timeout=12, headers={"User-Agent": UA}
-    ) as client:
+def _keyed(url: str) -> Detected | None:
+    det = detect(url)
+    return det if det is not None and det.key is not None else None
+
+
+def _from_location(location: str) -> str | None:
+    """A keyed URL hidden in a redirect target, e.g. a login page's ?next=."""
+    if _keyed(location):
+        return location
+    parts = urlsplit(location)
+    for name in ("next", "u", "url", "redirect", "redirect_url"):
+        for value in parse_qs(parts.query).get(name, []):
+            if value.startswith("/"):
+                value = f"{parts.scheme}://{parts.netloc}{value}"
+            if _keyed(value):
+                return value
+    return None
+
+
+def _from_page(html: str) -> str | None:
+    for pattern in _PAGE_LINK_RES:
+        for match in pattern.finditer(html):
+            url = match.group(0).replace("\\/", "/")
+            if _keyed(url):
+                return url
+    return None
+
+
+async def _walk(client: httpx.AsyncClient, url: str, user_agent: str) -> str | None:
+    """Follow redirects by hand and stop at the first URL that has a cache key."""
+    current = url
+    for _ in range(MAX_HOPS):
         try:
-            resp = await client.head(url)
-            if resp.status_code >= 400 or str(resp.url) == url:
-                resp = await client.get(url)
+            resp = await client.get(current, headers={"User-Agent": user_agent})
         except httpx.HTTPError:
-            return url
-        return str(resp.url)
+            return None
+        if resp.is_redirect and resp.headers.get("location"):
+            nxt = str(resp.url.join(resp.headers["location"]))
+            if found := _from_location(nxt):
+                return found
+            if nxt == current:
+                return None
+            current = nxt
+            continue
+        if _keyed(str(resp.url)):
+            return str(resp.url)
+        if resp.status_code < 400 and "html" in resp.headers.get("content-type", "html"):
+            return _from_page(resp.text[:MAX_BODY])
+        return None
+    return None
 
 
-async def detect_resolved(url: str) -> Detected | None:
+async def resolve_short(
+    url: str, *, proxy: str | None = None, transport: httpx.AsyncBaseTransport | None = None
+) -> str:
+    """Return the URL a short/share link points to, or `url` if it can't be resolved."""
+    kwargs: dict = {"follow_redirects": False, "timeout": 12}
+    if transport is not None:
+        kwargs["transport"] = transport
+    elif proxy:
+        kwargs["proxy"] = proxy
+    async with httpx.AsyncClient(**kwargs) as client:
+        for user_agent in (UA, PREVIEW_UA):
+            if found := await _walk(client, url, user_agent):
+                return found
+    log.warning("short link not resolved: %s", url)
+    return url
+
+
+async def detect_resolved(url: str, *, proxy: str | None = None) -> Detected | None:
     detected = detect(url)
     if detected is None or detected.key is not None:
         return detected
-    final = await resolve_short(detected.url)
-    again = detect(final)
-    return again if again is not None and again.key is not None else None
+    final = await resolve_short(detected.url, proxy=proxy)
+    return _keyed(final)

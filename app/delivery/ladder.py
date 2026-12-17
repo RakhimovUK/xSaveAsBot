@@ -48,7 +48,7 @@ from app.extractors.errors import (
     UnsupportedError,
     is_relayable,
 )
-from app.extractors.url_utils import CORE_PLATFORMS, Detected, detect_resolved
+from app.extractors.url_utils import CORE_PLATFORMS, Detected, detect, detect_resolved
 from app.extractors.youtube_meta import caption_html, fetch_oembed, flag_from_lang
 from app.i18n import gettext
 from app.queue import UPLOADER_QUEUE
@@ -97,6 +97,13 @@ class Processor:
         self.sender = sender
         self.bot_username = bot_username
 
+    def _resolve_proxy(self, url: str) -> str | None:
+        """Short/share links go through the platform's proxy, like the extractors do."""
+        first = detect(url)
+        if first is None:
+            return None
+        return getattr(self.s, f"proxy_url_{first.platform}", "") or None
+
     # --- entrypoint ----------------------------------------------------------
 
     async def run(self, job: LinkJob) -> None:
@@ -113,7 +120,7 @@ class Processor:
         egress = 0
         error_code: str | None = None
         try:
-            det = await detect_resolved(job.url)
+            det = await detect_resolved(job.url, proxy=self._resolve_proxy(job.url))
             if det is None:
                 raise UnsupportedError("unsupported link", code="unsupported")
             platform = det.platform
