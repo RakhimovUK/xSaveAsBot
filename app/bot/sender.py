@@ -166,6 +166,25 @@ class Sender:
             log.debug("edit_status failed chat=%s msg=%s", chat_id, message_id)
             return False
 
+    async def edit_markup(
+        self,
+        *,
+        chat_id: int | None,
+        message_id: int | None,
+        reply_markup: InlineKeyboardMarkup | None,
+    ) -> bool:
+        """Swap only the inline keyboard of a message (e.g. drop a pressed button)."""
+        if chat_id is None or message_id is None:
+            return False
+        try:
+            await self.bot.edit_message_reply_markup(
+                chat_id=chat_id, message_id=message_id, reply_markup=reply_markup
+            )
+            return True
+        except Exception:
+            log.debug("edit_markup failed chat=%s msg=%s", chat_id, message_id)
+            return False
+
     # --- edits (no thread id needed: the message already lives in its topic) ----
 
     async def edit_text(

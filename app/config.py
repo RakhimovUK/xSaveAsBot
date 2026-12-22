@@ -6,6 +6,7 @@ manually; STORAGE_CHANNELS is JSON.
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Annotated, Literal
 
@@ -70,6 +71,12 @@ class Settings(BaseSettings):
     worker_concurrency: int = 4
     uploader_concurrency: int = 2
 
+    # YouTube playlists: list of buttons, each press sends one video in this quality
+    playlist_variant: str = "720p"
+    playlist_max_items: int = 300
+    playlist_page_size: int = 10
+    playlist_ttl_days: int = 7
+
     # Feature flags
     platforms_enabled: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: [
@@ -132,6 +139,14 @@ class Settings(BaseSettings):
     @classmethod
     def _parse_platforms(cls, v: object) -> list[str]:
         return [p.lower() for p in _split_csv(v)]
+
+    @field_validator("playlist_variant")
+    @classmethod
+    def _playlist_variant(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not re.fullmatch(r"\d{3,4}p|mp3|best", v):
+            raise ValueError("PLAYLIST_VARIANT must be like 720p, mp3 or best")
+        return v
 
     @field_validator("database_url")
     @classmethod

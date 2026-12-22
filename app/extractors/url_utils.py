@@ -214,6 +214,20 @@ def detect(url: str) -> Detected | None:
     return None
 
 
+LIST_ID = re.compile(r"[\w-]{10,64}")
+
+
+def playlist_id(url: str) -> str | None:
+    """List id of a YouTube playlist page link (youtube.com/playlist?list=...), else None.
+
+    A watch link that also carries `list=` stays a single-video link."""
+    parts = urlsplit(url)
+    if _host(parts.netloc) != "youtube.com" or parts.path.rstrip("/") != "/playlist":
+        return None
+    list_id = (parse_qs(parts.query).get("list") or [None])[0]
+    return list_id if list_id and LIST_ID.fullmatch(list_id) else None
+
+
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/124.0 Safari/537.36"

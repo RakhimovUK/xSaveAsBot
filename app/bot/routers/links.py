@@ -15,8 +15,9 @@ from app.bot.sender import Sender
 from app.bot.targets import target_for_callback, target_for_message
 from app.config import Settings
 from app.db.models import Group, User
+from app.delivery import playlist
 from app.delivery.jobs import LinkJob
-from app.extractors.url_utils import detect, find_urls
+from app.extractors.url_utils import detect, find_urls, playlist_id
 from app.i18n import Translator
 from app.queue import WORKER_QUEUE
 
@@ -74,11 +75,15 @@ async def on_links(
         return
     target = target_for_message(message, db_group)
 
-    links = []
+    youtube_on = "youtube" in settings.platforms_enabled
+    links: list[tuple[str, str]] = []  # (worker job, url) in message order
     for url in urls:
+        if youtube_on and playlist_id(url):
+            links.append(("process_playlist", url))
+            continue
         det = detect(url)
         if det is not None and det.platform in settings.platforms_enabled:
-            links.append(url)
+            links.append(("process_link", url))
     if not links:
         if private:
             await sender.text(target, t("unsupported-link"))
@@ -88,10 +93,10 @@ async def on_links(
     if await rate_limited(arq, settings, user_id):
         await sender.text(target, t("err-ratelimit"))
         return
-    for url in links[:MAX_LINKS_PER_MESSAGE]:
+    for job_name, url in links[:MAX_LINKS_PER_MESSAGE]:
         status = await sender.text(target, t("status-analyzing"))
         job = LinkJob.create(url, target, lang, user_id, status.message_id)
-        await arq.enqueue_job("process_link", job.to_dict(), _queue_name=WORKER_QUEUE)
+        await arq.enqueue_job(job_name, job.to_dict(), _queue_name=WORKER_QUEUE)
 
 
 @router.callback_query(F.data.startswith("yv:"))
@@ -126,6 +131,83 @@ async def on_quality_picked(
         variant,
     )
     await arq.enqueue_job("process_link", job.to_dict(), _queue_name=WORKER_QUEUE)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("pl:"))
+async def on_playlist_button(
+    callback: CallbackQuery,
+    sender: Sender,
+    t: Translator,
+    lang: str,
+    arq: ArqRedis,
+    settings: Settings,
+    db_user: User | None,
+    db_group: Group | None,
+) -> None:
+    """Playlist list: a press sends that video below and removes its button."""
+    press = playlist.parse_callback(callback.data)
+    msg = callback.message
+    if press is None or not isinstance(msg, Message) or press.action == "noop":
+        await callback.answer()
+        return
+    state = await playlist.load(arq, press.token)
+    if state is None:
+        await callback.answer(t("playlist-expired"), show_alert=True)
+        return
+    items: list[list[str]] = state["items"]
+    size = settings.playlist_page_size
+
+    if press.action == "page":
+        done = await playlist.picked(arq, press.token)
+        markup = playlist.keyboard(press.token, items, done, press.page, size)
+        await sender.edit_markup(
+            chat_id=msg.chat.id, message_id=msg.message_id, reply_markup=markup
+        )
+        await callback.answer()
+        return
+
+    if press.index >= len(items) or (db_user is not None and db_user.is_banned):
+        await callback.answer()
+        return
+    user_id = callback.from_user.id
+    if await rate_limited(arq, settings, user_id):
+        await callback.answer(t("err-ratelimit"), show_alert=True)
+        return
+    ttl = settings.playlist_ttl_days * 86400
+    if not await playlist.mark_picked(arq, press.token, press.index, ttl):
+        await callback.answer()  # already pressed (double tap)
+        return
+
+    target = target_for_callback(callback, db_group)
+    try:
+        status = await sender.text(target, t("status-analyzing"))
+        job = LinkJob.create(
+            playlist.watch_url(items[press.index][0]),
+            target,
+            lang,
+            user_id,
+            status.message_id,
+            settings.playlist_variant,
+        )
+        await arq.enqueue_job("process_link", job.to_dict(), _queue_name=WORKER_QUEUE)
+    except Exception:
+        await playlist.unmark(arq, press.token, press.index)  # keep the button
+        await callback.answer()
+        raise
+
+    done = await playlist.picked(arq, press.token)
+    markup = playlist.keyboard(press.token, items, done, press.page, size)
+    if markup is None:  # every video picked: drop the keyboard, say so
+        await sender.edit_status(
+            f"{state['text']}\n\n{t('playlist-done')}",
+            chat_id=msg.chat.id,
+            message_id=msg.message_id,
+        )
+    else:
+        await sender.edit_markup(
+            chat_id=msg.chat.id, message_id=msg.message_id, reply_markup=markup
+        )
     await callback.answer()
 
 

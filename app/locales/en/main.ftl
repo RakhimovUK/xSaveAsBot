@@ -69,3 +69,11 @@ status-relay-quality = ⏳ Preparing { $quality }, this can take 30–60 seconds
 picker-prompt =
     Choose a quality ↓
     🚀 ready (instant) · ⚡ will be prepared
+playlist-title =
+    📃 <b>{ $title }</b>
+
+    { $count } videos. Tap the one you need, it will arrive below.
+playlist-more = ℹ️ Only the first { $shown } are shown ({ $total } in total).
+playlist-done = ✅ All videos picked.
+playlist-expired = This list has expired. Send the playlist link again.
+playlist-empty = 🤷 This playlist has no videos that can be downloaded.

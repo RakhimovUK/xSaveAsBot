@@ -20,6 +20,7 @@ from app.config import get_settings
 from app.db.session import make_engine, make_sessionmaker
 from app.delivery.jobs import LinkJob
 from app.delivery.ladder import Processor
+from app.delivery.playlist import run_playlist
 from app.logging_setup import setup_logging
 from app.queue import WORKER_QUEUE, redis_settings
 
@@ -33,11 +34,13 @@ async def startup(ctx: dict[str, Any]) -> None:
     engine = make_engine(s.database_url)
     ctx["bot"] = bot
     ctx["engine"] = engine
+    ctx["settings"] = s
+    ctx["sender"] = Sender(bot)
     ctx["processor"] = Processor(
         settings=s,
         redis=ctx["redis"],
         sessionmaker=make_sessionmaker(engine),
-        sender=Sender(bot),
+        sender=ctx["sender"],
         bot_username=me.username,
     )
     log.info("Worker ready as helper of @%s", me.username)
@@ -56,8 +59,14 @@ async def process_link(ctx: dict[str, Any], job: dict[str, Any]) -> None:
     await ctx["processor"].run(LinkJob.from_dict(job))
 
 
+async def process_playlist(ctx: dict[str, Any], job: dict[str, Any]) -> None:
+    await run_playlist(
+        LinkJob.from_dict(job), settings=ctx["settings"], redis=ctx["redis"], sender=ctx["sender"]
+    )
+
+
 class WorkerSettings:
-    functions = [ping, process_link]
+    functions = [ping, process_link, process_playlist]
     queue_name = WORKER_QUEUE
     on_startup = startup
     on_shutdown = shutdown

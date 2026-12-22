@@ -9,6 +9,23 @@ services on one host). Server IP is intentionally not recorded in this public re
 - 2026-11-01: first deploy OK — migration 0001 applied on Postgres, bot polling as @xSaveAsBot,
   worker and uploader connected to Redis, userbot connected.
 
+## YouTube playlists (2026-12-22, branch `youtube-playlist`, not deployed)
+Owner's spec: send a playlist link, the videos come as buttons; tap one and that video arrives
+below as a normal video; the tapped button disappears from the list.
+- `youtube.com/playlist?list=...` (also m./music.) -> worker job `process_playlist`
+  (`app/delivery/playlist.py`): yt-dlp flat listing through `PROXY_URL_YOUTUBE`
+  (`app/extractors/youtube_playlist.py`), private/deleted entries skipped, at most
+  `PLAYLIST_MAX_ITEMS` (300). The ⏳ status becomes the list message.
+- Buttons: one video per row, `PLAYLIST_PAGE_SIZE` (10) per page with ◀️ n/m ▶️. State in Redis
+  under a 10-hex token for `PLAYLIST_TTL_DAYS` (7); callback data `pl:<token>:v:<i>:<page>`.
+- A tap marks the video picked (Redis set, double taps ignored), sends ⏳ in the same chat/topic
+  (reply to the playlist link) and enqueues a normal `process_link` with `PLAYLIST_VARIANT`
+  (720p), so cache, race/relay and the topic rule are shared with single links. Rate-limited taps
+  keep their button. Last tap removes the keyboard and appends "all picked".
+- A watch link with `&list=` is still a single video.
+- Not verified live: the flat listing was only unit-tested (YouTube unreachable from the dev box).
+  First live test: send a playlist link in a forum topic, check the list, tap 2-3 videos.
+
 ## Phase 2+ (delivery core, relay, platforms) — deployed 2026-11-02, awaiting live test
 Built in one go (owner asked to finish the code, then test together):
 - URL detection + canonical keys for all 15 platforms; yt-dlp 2026.10.26 (+Deno for YouTube),

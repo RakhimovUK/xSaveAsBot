@@ -69,3 +69,11 @@ status-relay-quality = ⏳ { $quality } tayyorlanmoqda, 30–60 soniya ketishi m
 picker-prompt =
     Sifatni tanlang ↓
     🚀 tayyor (darhol) · ⚡ tayyorlanadi
+playlist-title =
+    📃 <b>{ $title }</b>
+
+    { $count } ta video. Keraklisini bosing, video pastda keladi.
+playlist-more = ℹ️ Faqat birinchi { $shown } tasi ko'rsatildi (jami { $total } ta).
+playlist-done = ✅ Hamma videolar tanlandi.
+playlist-expired = Bu ro'yxat eskirgan. Playlist havolasini qayta yuboring.
+playlist-empty = 🤷 Bu playlistda yuklab bo'ladigan video topilmadi.
