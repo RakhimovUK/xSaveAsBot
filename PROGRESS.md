@@ -9,6 +9,18 @@ services on one host). Server IP is intentionally not recorded in this public re
 - 2026-11-01: first deploy OK — migration 0001 applied on Postgres, bot polling as @xSaveAsBot,
   worker and uploader connected to Redis, userbot connected.
 
+## Auto-deploy (2026-12-22, branch `autodeploy`, not installed yet)
+MedFlix-style: `xsave-update.timer` checks GitHub `main` every 2 minutes; a new commit is
+fast-forwarded, `docker compose up -d --build` runs, and the bot itself messages the first ADMIN_IDS
+entry (✅ updated / ❌ build failed, old version keeps running / ⚠️ server tree dirty or not on main).
+A failed commit is not rebuilt again until `--force` or a newer commit.
+- Install once on the server (as ubuntu, or from the server Claude session after `claude-ops elevate`):
+  `cd ~/xSaveAsBot && git fetch -q origin autodeploy && git show origin/autodeploy:deploy/oracle/install-autodeploy.sh | sudo bash`
+- Also installs `bots-status` (every bot/timer/container on one screen) and, when claude-ops exists,
+  `/etc/claude-ops/deploy.d/xsaveasbot` so the server Claude can run `sudo claude-ops deploy xsaveasbot`.
+- Optional `PHONE_KEY="ssh-ed25519 ..."` adds a phone SSH app's public key.
+- Logs: `journalctl -u xsave-update -n 50`; now: `sudo xsave-update --force`.
+
 ## YouTube playlists (2026-12-22, branch `youtube-playlist`, not deployed)
 Owner's spec: send a playlist link, the videos come as buttons; tap one and that video arrives
 below as a normal video; the tapped button disappears from the list.
